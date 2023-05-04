@@ -1,0 +1,114 @@
+#!/bin/bash
+
+: ${JCLI_HOME:=${HOME}/.jenkins-cli}
+: ${JENKINS_JAR:=${JCLI_HOME}/jenkins-cli.jar}
+
+prompt() {
+    local input
+    while [[ -z ${input} ]]; do
+        read -p "$1: " input
+    done
+    echo ${input}
+}
+
+init() {
+    [[ -d ${HOME}/.jenkins-cli ]] || mkdir "${HOME}/.jenkins-cli"
+    [[ -f ${HOME}/.jenkins-cli/config ]] || {
+        cat > ${HOME}/.jenkins-cli/config <<-CONFIG
+		JENKINS_URL="$(prompt "Jenkins URL (e.g. https://jenkins.example.com)")"
+		JENKINS_USERNAME="$(prompt "Jenkins username")"
+		JENKINS_PASSWORD="$(prompt "Jenkins token")"
+		CONFIG
+        chmod 600 ${JCLI_HOME}/config
+    }
+
+    source "${HOME}/.jenkins-cli/config"
+
+    [[ -f ${HOME}/.jenkins-cli/jenkins-cli.jar ]] || {
+        echo "Downloading jenkins-cli.jar..." >&2
+        curl "${JENKINS_URL}/jnlpJars/jenkins-cli.jar" > ${HOME}/.jenkins-cli/jenkins-cli.jar
+        echo "Done." >&2
+    }
+}
+
+init
+
+if [[ $1 != "completion" ]]; then
+    exec java \
+        -jar "${JENKINS_JAR}" \
+        -s "${JENKINS_URL}" \
+        -auth "${JENKINS_USERNAME}:${JENKINS_PASSWORD}" "$@"
+fi
+
+if [[ $2 != "zsh" ]]; then
+    echo "Completion for '$2' is not supported." >&2
+    exit 1
+fi
+
+cat << "END_OF_ZSH_COMPLETION"
+#!/usr/bin/env zsh
+
+declare -A __JCLI_JOB_CACHE__
+
+__jcli_subcmds() {
+    local subcmds=(build console help list-jobs version)
+    _values 'subcommand' $subcmds
+}
+
+__jcli_build() {
+    if [[ ${CURRENT} -eq 3 ]]; then
+        __jcli_jobs
+    else
+        _values 'build' -c -f -p -s -v -w
+    fi
+}
+
+__jcli_console() {
+    if [[ ${CURRENT} -eq 3 ]]; then
+        __jcli_jobs
+    else
+        _values 'build' -f -n
+    fi
+}
+
+__jcli_list_jobs() {
+    [[ ${CURRENT} -eq 3 ]] && __jcli_jobs
+}
+
+__jcli_jobs() {
+    local dir subjobs
+
+    [[ ${PREFIX} = */* ]] && dir=${PREFIX%/*}
+
+    if [[ -z ${__JCLI_JOB_CACHE__[${dir}]} ]]; then
+        subjobs=($(jcli list-jobs ${dir}))
+        __JCLI_JOB_CACHE__[${dir}]="${subjobs[*]}"
+    else
+        subjobs=(${(@s: :)__JCLI_JOB_CACHE__[${dir}]})
+    fi
+
+    local paths=(${dir:+${dir}/}${^subjobs}/)
+    _multi_parts -q / paths
+}
+
+__jcli_subcmd_args() {
+    case "${words[2]}" in
+    build)
+        __jcli_build
+        ;;
+    list-jobs)
+        __jcli_list_jobs
+        ;;
+    console)
+        __jcli_console
+        ;;
+    esac
+}
+
+_jcli() {
+    _arguments "1:subcommand:__jcli_subcmds" ":subcommand args:->args"
+    __jcli_subcmd_args
+}
+
+compdef _jcli jcli
+END_OF_ZSH_COMPLETION
