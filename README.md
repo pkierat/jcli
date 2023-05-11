@@ -6,7 +6,7 @@ JCLI is a wrapper script for Jenkins CLI.
 
 * Simple configuration
 * Automatic download of jenkins-cli.jar
-* Completion (currently only for ZSH)
+* Completion (currently only for ZSH and BASH)
 * Job and group names cache (as an environment variable)
 
 ## Installation
@@ -31,7 +31,11 @@ Add the following line to your `${HOME}/.zshrc`:
 source <(jcli completion zsh)
 ```
 
-## BASH and other shells
+## BASH
 
-Currently not supported. Feel free to post a PR :-)
+Add the following line to your `${HOME}/.bashrc`:
+
+```
+source <(jcli completion bash)
+```
 

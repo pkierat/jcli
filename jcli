@@ -1,7 +1,9 @@
 #!/bin/bash
 
-: ${JCLI_HOME:=${HOME}/.jenkins-cli}
-: ${JENKINS_JAR:=${JCLI_HOME}/jenkins-cli.jar}
+JCLI_HOME=$(dirname $(realpath $0))
+
+: ${JCLI_DATA:=${HOME}/.jenkins-cli}
+: ${JENKINS_JAR:=${JCLI_DATA}/jenkins-cli.jar}
 
 prompt() {
     local input
@@ -14,19 +16,19 @@ prompt() {
 init() {
     [[ -d ${HOME}/.jenkins-cli ]] || mkdir "${HOME}/.jenkins-cli"
     [[ -f ${HOME}/.jenkins-cli/config ]] || {
-        cat > ${HOME}/.jenkins-cli/config <<-CONFIG
+        cat > ${JCLI_DATA}/config <<-CONFIG
 		JENKINS_URL="$(prompt "Jenkins URL (e.g. https://jenkins.example.com)")"
 		JENKINS_USERNAME="$(prompt "Jenkins username")"
 		JENKINS_PASSWORD="$(prompt "Jenkins token")"
 		CONFIG
-        chmod 600 ${JCLI_HOME}/config
+        chmod 600 ${JCLI_DATA}/config
     }
 
-    source "${HOME}/.jenkins-cli/config"
+    source "${JCLI_DATA}/config"
 
-    [[ -f ${HOME}/.jenkins-cli/jenkins-cli.jar ]] || {
+    [[ -f ${JCLI_DATA}/jenkins-cli.jar ]] || {
         echo "Downloading jenkins-cli.jar..." >&2
-        curl "${JENKINS_URL}/jnlpJars/jenkins-cli.jar" > ${HOME}/.jenkins-cli/jenkins-cli.jar
+        curl "${JENKINS_URL}/jnlpJars/jenkins-cli.jar" > "${JCLI_DATA}"/jenkins-cli.jar
         echo "Done." >&2
     }
 }
@@ -40,12 +42,12 @@ if [[ $1 != "completion" ]]; then
         -auth "${JENKINS_USERNAME}:${JENKINS_PASSWORD}" "$@"
 fi
 
-if [[ $2 != "zsh" ]]; then
+if [[ $2 != "zsh" && $2 != "bash" ]]; then
     echo "Completion for '$2' is not supported." >&2
     exit 1
 fi
 
-cat << "END_OF_ZSH_COMPLETION"
+[[ $2 == "zsh" ]] && cat << "END_OF_ZSH_COMPLETION"
 #!/usr/bin/env zsh
 
 declare -A __JCLI_JOB_CACHE__
@@ -112,3 +114,83 @@ _jcli() {
 
 compdef _jcli jcli
 END_OF_ZSH_COMPLETION
+
+[[ $2 == "bash" ]] && cat << "END_OF_BASH_COMPLETION"
+#!/usr/bin/env bash
+
+declare -A __JCLI_JOB_CACHE__
+
+__jcli_subcmds() {
+    local subcmds=(build console help list-jobs version)
+    COMPREPLY=($(compgen -W "${subcmds[*]}" "$1"))
+}
+
+__jcli_build() {
+    if [[ ${COMP_CWORD} -eq 2 ]]; then
+        __jcli_jobs "$@"
+    else
+        COMPREPLY=($(compgen -W "-c -f -p -s -v -w" "$1"))
+    fi
+}
+
+__jcli_console() {
+    if [[ ${COMP_CWORD} -eq 2 ]]; then
+        __jcli_jobs "$@"
+    else
+        COMPREPLY=($(compgen -W "-f -n" "$1"))
+    fi
+}
+
+__jcli_list_jobs() {
+    [[ ${COMP_CWORD} -eq 2 ]] && __jcli_jobs "$@"
+}
+
+__jcli_jobs() {
+    local dir subjobs prefix="${1}"
+
+    [[ ${prefix} = */* ]] && dir=${prefix%/*}
+
+    if [[ -z ${__JCLI_JOB_CACHE__[-${dir}-]} ]]; then
+        readarray -t subjobs < <(jcli list-jobs ${dir})
+        __JCLI_JOB_CACHE__[-${dir}-]="$(IFS='|'; echo "${subjobs[*]}")"
+    else
+        readarray -d'|' -t subjobs <<< "${__JCLI_JOB_CACHE__[-${dir}-]}"
+    fi
+    
+    local -a paths
+    for subjob in "${subjobs[@]}"; do
+        paths+=("${dir:+${dir}/}${subjob}/")
+    done
+
+    local -a candidates
+    compopt -o nospace
+    readarray -t candidates < <(IFS='|' compgen -W "$(IFS='|'; echo "${paths[*]}")" "${prefix}")
+    readarray -t COMPREPLY < <(printf '%q\n' "${candidates[@]}")
+}
+
+__jcli_subcmd_args() {
+    case "$2" in
+    build)
+        __jcli_build "$@"
+        ;;
+    list-jobs)
+        __jcli_list_jobs "$@"
+        ;;
+    console)
+        __jcli_console "$@"
+        ;;
+    esac
+}
+
+_jcli() {
+    shift
+    if [[ ${COMP_CWORD} -ge 2 ]]; then
+        __jcli_subcmd_args "$@"
+    else
+        __jcli_subcmds "$@"
+    fi
+}
+
+complete -F _jcli jcli
+
+END_OF_BASH_COMPLETION
