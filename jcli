@@ -1,7 +1,5 @@
 #!/bin/bash
 
-JCLI_HOME=$(dirname $(realpath $0))
-
 : ${JCLI_DATA:=${HOME}/.jenkins-cli}
 : ${JENKINS_JAR:=${JCLI_DATA}/jenkins-cli.jar}
 
@@ -14,8 +12,8 @@ prompt() {
 }
 
 init() {
-    [[ -d ${HOME}/.jenkins-cli ]] || mkdir "${HOME}/.jenkins-cli"
-    [[ -f ${HOME}/.jenkins-cli/config ]] || {
+    [[ -d ${JCLI_DATA} ]] || mkdir "${JCLI_DATA}"
+    [[ -f ${JCLI_DATA}/config ]] || {
         cat > ${JCLI_DATA}/config <<-CONFIG
 		JENKINS_URL="$(prompt "Jenkins URL (e.g. https://jenkins.example.com)")"
 		JENKINS_USERNAME="$(prompt "Jenkins username")"
@@ -50,7 +48,7 @@ fi
 [[ $2 == "zsh" ]] && cat << "END_OF_ZSH_COMPLETION"
 #!/usr/bin/env zsh
 
-declare -A __JCLI_JOB_CACHE__
+: ${JCLI_DATA:=${HOME}/.jenkins-cli}
 
 __jcli_subcmds() {
     local subcmds=(build console help list-jobs version)
@@ -82,11 +80,14 @@ __jcli_jobs() {
 
     [[ ${PREFIX} = */* ]] && dir=${PREFIX%/*}
 
-    if [[ -z ${__JCLI_JOB_CACHE__[${dir}]} ]]; then
-        subjobs=("${(f)$(jcli list-jobs ${dir})}")
-        __JCLI_JOB_CACHE__[${dir}]="${(@F)subjobs[@]}"
-    else
-        subjobs=("${(@f)__JCLI_JOB_CACHE__[${dir}]}")
+    if [[ -d "${JCLI_DATA}/cache/${dir}" ]]; then
+        subjobs=("${(f)$(ls -1 "${JCLI_DATA}/cache/${dir}" 2>/dev/null)}")
+    fi
+    if [[ -z ${subjobs[1]} ]]; then
+        subjobs=("${(f)$(jcli list-jobs ${dir} 2>/dev/null)}")
+        if [[ ${#subjobs[@]} -gt 0 && -n ${subjobs[1]} ]]; then
+            mkdir -p "${JCLI_DATA}/cache/${dir}/${^subjobs[@]}"
+        fi
     fi
 
     local paths=("${dir:+${dir}/}${^subjobs[@]}/")
@@ -118,7 +119,7 @@ END_OF_ZSH_COMPLETION
 [[ $2 == "bash" ]] && cat << "END_OF_BASH_COMPLETION"
 #!/usr/bin/env bash
 
-declare -A __JCLI_JOB_CACHE__
+: ${JCLI_DATA:=${HOME}/.jenkins-cli}
 
 __jcli_subcmds() {
     local subcmds=(build console help list-jobs version)
@@ -150,11 +151,15 @@ __jcli_jobs() {
 
     [[ ${prefix} = */* ]] && dir=${prefix%/*}
 
-    if [[ -z ${__JCLI_JOB_CACHE__[-${dir}-]} ]]; then
-        readarray -t subjobs < <(jcli list-jobs ${dir})
-        __JCLI_JOB_CACHE__[-${dir}-]="$(IFS='|'; echo "${subjobs[*]}")"
-    else
-        readarray -d'|' -t subjobs <<< "${__JCLI_JOB_CACHE__[-${dir}-]}"
+    if [[ -d "${JCLI_DATA}/cache/${dir}" ]]; then
+        readarray -t subjobs < <(ls -1 "${JCLI_DATA}/cache/${dir}" 2>/dev/null)
+    fi
+    if [[ -z ${subjobs[0]} ]]; then
+        readarray -t subjobs < <(jcli list-jobs ${dir:+"${dir}" 2>/dev/null})
+        if [[ ${#subjobs[@]} -gt 0 && -n ${subjobs[0]} ]]; then
+            mkdir -p "${JCLI_DATA}/cache/${dir}"
+            (cd "${JCLI_DATA}/cache/${dir}"; mkdir "${subjobs[@]}")
+        fi
     fi
     
     local -a paths
@@ -192,5 +197,4 @@ _jcli() {
 }
 
 complete -F _jcli jcli
-
 END_OF_BASH_COMPLETION

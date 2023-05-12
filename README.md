@@ -7,7 +7,7 @@ JCLI is a wrapper script for Jenkins CLI.
 * Simple configuration
 * Automatic download of jenkins-cli.jar
 * Completion (currently only for ZSH and BASH)
-* Job and group names cache (as an environment variable)
+* Job and group names cache
 
 ## Installation
 
@@ -39,3 +39,7 @@ Add the following line to your `${HOME}/.bashrc`:
 source <(jcli completion bash)
 ```
 
+## Cache
+
+Job groups are cached in `${HOME}/.jenkins-cli/cache` directory as subdirectories.
+Should you need to clear the cache, just remove the directory.
