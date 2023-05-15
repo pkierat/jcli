@@ -155,7 +155,7 @@ __jcli_jobs() {
         readarray -t subjobs < <(ls -1 "${JCLI_DATA}/cache/${dir}" 2>/dev/null)
     fi
     if [[ -z ${subjobs[0]} ]]; then
-        readarray -t subjobs < <(jcli list-jobs ${dir:+"${dir}" 2>/dev/null})
+        readarray -t subjobs < <(jcli list-jobs ${dir:+"${dir}"} 2>/dev/null)
         if [[ ${#subjobs[@]} -gt 0 && -n ${subjobs[0]} ]]; then
             mkdir -p "${JCLI_DATA}/cache/${dir}"
             (cd "${JCLI_DATA}/cache/${dir}"; mkdir "${subjobs[@]}")
