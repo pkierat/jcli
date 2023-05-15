@@ -172,7 +172,7 @@ __jcli_jobs() {
     local -a candidates
     compopt -o nospace
     readarray -t candidates < <(IFS='|' compgen -W "$(IFS='|'; echo "${paths[*]}")" "${prefix}")
-    readarray -t COMPREPLY < <(printf '%q\n' "${candidates[@]}")
+    readarray -t COMPREPLY < <(printf '%q\n' "${candidates[@]//\/\//\/}")
 }
 
 __jcli_subcmd_args() {
