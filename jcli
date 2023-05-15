@@ -11,20 +11,22 @@ prompt() {
     echo ${input}
 }
 
+error() { echo "ERROR: $*"; exit 1; }
+
 init() {
     [[ -d ${JCLI_DATA} ]] || mkdir "${JCLI_DATA}"
-    [[ -f ${JCLI_DATA}/config ]] || {
+    [[ -f ${JCLI_DATA}/config && $(grep -c JENKINS ${JCLI_DATA}/config) -eq 3 ]]  || {
         cat > ${JCLI_DATA}/config <<-CONFIG
 		JENKINS_URL="$(prompt "Jenkins URL (e.g. https://jenkins.example.com)")"
 		JENKINS_USERNAME="$(prompt "Jenkins username")"
 		JENKINS_PASSWORD="$(prompt "Jenkins token")"
 		CONFIG
-        chmod 600 ${JCLI_DATA}/config
+        [[ $? -eq 0 ]] && chmod 600 ${JCLI_DATA}/config || error "Initialization failed."
     }
 
-    source "${JCLI_DATA}/config"
+    source "${JCLI_DATA}/config" || error "Configuration not readable."
 
-    [[ -f ${JCLI_DATA}/jenkins-cli.jar ]] || {
+    [[ $? -eq 0 && -f ${JCLI_DATA}/jenkins-cli.jar ]] || {
         echo "Downloading jenkins-cli.jar..." >&2
         curl "${JENKINS_URL}/jnlpJars/jenkins-cli.jar" > "${JCLI_DATA}"/jenkins-cli.jar
         echo "Done." >&2
