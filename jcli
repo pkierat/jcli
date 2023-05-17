@@ -5,17 +5,21 @@
 
 prompt() {
     local input
-    while [[ -z ${input} ]]; do
+    while [[ -z "${input}" ]]; do
         read -p "$1: " input
     done
     echo ${input}
 }
 
-error() { echo "ERROR: $*"; exit 1; }
+error() { echo "ERROR: $*" >&2; exit 1; }
+
+is_configured() {
+    [[ -f ${JCLI_DATA}/config && $(grep -c JENKINS ${JCLI_DATA}/config) -eq 3 ]]
+}
 
 init() {
     [[ -d ${JCLI_DATA} ]] || mkdir "${JCLI_DATA}"
-    [[ -f ${JCLI_DATA}/config && $(grep -c JENKINS ${JCLI_DATA}/config) -eq 3 ]]  || {
+    is_configured || {
         cat > ${JCLI_DATA}/config <<-CONFIG
 		JENKINS_URL="$(prompt "Jenkins URL (e.g. https://jenkins.example.com)")"
 		JENKINS_USERNAME="$(prompt "Jenkins username")"
@@ -33,9 +37,8 @@ init() {
     }
 }
 
-init
-
 if [[ $1 != "completion" ]]; then
+    init
     exec java \
         -jar "${JENKINS_JAR}" \
         -s "${JENKINS_URL}" \
@@ -47,21 +50,38 @@ if [[ $2 != "zsh" && $2 != "bash" ]]; then
     exit 1
 fi
 
+is_configured || error "jcli is not configured yet. Run 'jcli' manually first."
+
 [[ $2 == "zsh" ]] && cat << "END_OF_ZSH_COMPLETION"
 #!/usr/bin/env zsh
 
 : ${JCLI_DATA:=${HOME}/.jenkins-cli}
 
 __jcli_subcmds() {
-    local subcmds=(build console help list-jobs version)
-    _values 'subcommand' $subcmds
+    local subcmds=(
+        'build:Builds a job, and optionally waits until its completion.'
+        'console:Retrieves console output of a build.'
+        'help:Lists all the available commands or a detailed description of single command.'
+        'list-jobs:Lists all jobs in a specific view or item group.'
+        'version:Outputs the current version.'
+        'who-am-i:Reports your credential and permissions.'
+    )
+    _describe 'jcli' subcmds
 }
 
 __jcli_build() {
     if [[ ${CURRENT} -eq 3 ]]; then
         __jcli_jobs
     else
-        _values 'build' -c -f -p -s -v -w
+        local opts=(
+            "-c:Check for SCM changes before starting the build, and if there's no change, exit without doing a build (default: false)"
+            "-f:Follow the build progress. Like -s only interrupts are not passed through to the build. (default: false)"
+            "-p:Specify the build parameters in the key=value format. (default: {})"
+            "-s:Wait until the completion/abortion of the command. Interrupts are passed through to the build. (default: false)"
+            "-v:Prints out the console output of the build. Use with -s (default: false)"
+            "-w:Wait until the start of the command (default: false)"
+            )
+        _describe 'build' opts
     fi
 }
 
@@ -69,7 +89,11 @@ __jcli_console() {
     if [[ ${CURRENT} -eq 3 ]]; then
         __jcli_jobs
     else
-        _values 'build' -f -n
+        local opts=(
+            "-f:If the build is in progress, stay around and append console output as it comes, like 'tail -f' (default: false)"
+            "-n:Display the last N lines (default: -1)"
+        )
+        _describe 'console' opts
     fi
 }
 
@@ -107,6 +131,9 @@ __jcli_subcmd_args() {
     console)
         __jcli_console
         ;;
+    help)
+        __jcli_subcmds
+        ;;
     esac
 }
 
@@ -124,8 +151,8 @@ END_OF_ZSH_COMPLETION
 : ${JCLI_DATA:=${HOME}/.jenkins-cli}
 
 __jcli_subcmds() {
-    local subcmds=(build console help list-jobs version)
-    COMPREPLY=($(compgen -W "${subcmds[*]}" "$1"))
+    local subcmds=(build console help list-jobs version who-am-i)
+    COMPREPLY=($(compgen -W "${subcmds[*]}" -- "$1"))
 }
 
 __jcli_build() {
@@ -185,6 +212,9 @@ __jcli_subcmd_args() {
         ;;
     console)
         __jcli_console "$@"
+        ;;
+    help)
+        __jcli_subcmds "$@"
         ;;
     esac
 }
