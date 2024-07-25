@@ -2,6 +2,7 @@
 
 : ${JCLI_DATA:=${HOME}/.jenkins-cli}
 : ${JENKINS_JAR:=${JCLI_DATA}/jenkins-cli.jar}
+: ${JCLI_CONFIG:=${JCLI_DATA}/config${JCLI_PROFILE:+-${JCLI_PROFILE}}}
 
 prompt() {
     local input
@@ -14,21 +15,21 @@ prompt() {
 error() { echo "ERROR: $*" >&2; exit 1; }
 
 is_configured() {
-    [[ -f ${JCLI_DATA}/config && $(grep -c JENKINS ${JCLI_DATA}/config) -eq 3 ]]
+    [[ -f ${JCLI_CONFIG} && $(grep -c JENKINS ${JCLI_CONFIG}) -eq 3 ]]
 }
 
 init() {
     [[ -d ${JCLI_DATA} ]] || mkdir "${JCLI_DATA}"
     is_configured || {
-        cat > ${JCLI_DATA}/config <<-CONFIG
+        cat > ${JCLI_CONFIG} <<-JCLI_CONFIG
 		JENKINS_URL="$(prompt "Jenkins URL (e.g. https://jenkins.example.com)")"
 		JENKINS_USERNAME="$(prompt "Jenkins username")"
 		JENKINS_PASSWORD="$(prompt "Jenkins token")"
-		CONFIG
-        [[ $? -eq 0 ]] && chmod 600 ${JCLI_DATA}/config || error "Initialization failed."
+		JCLI_CONFIG
+        [[ $? -eq 0 ]] && chmod 600 ${JCLI_CONFIG} || error "Initialization failed."
     }
 
-    source "${JCLI_DATA}/config" || error "Configuration not readable."
+    source "${JCLI_CONFIG}" || error "Configuration not readable."
 
     [[ $? -eq 0 && -f ${JCLI_DATA}/jenkins-cli.jar ]] || {
         echo "Downloading jenkins-cli.jar..." >&2
@@ -56,6 +57,7 @@ is_configured || error "jcli is not configured yet. Run 'jcli' manually first."
 #!/usr/bin/env zsh
 
 : ${JCLI_DATA:=${HOME}/.jenkins-cli}
+: ${JCLI_CONFIG:=${JCLI_DATA}/config${JCLI_PROFILE:+-${JCLI_PROFILE}}}
 
 __jcli_subcmds() {
     local subcmds=(
@@ -70,8 +72,12 @@ __jcli_subcmds() {
 }
 
 __jcli_build() {
-    if [[ ${CURRENT} -eq 3 ]]; then
+    if [[ ${CURRENT} -le 3 ]]; then
         __jcli_jobs
+    elif [[ ${words[-2]} = '-p' ]]; then
+        local job=${words[3]}
+        local params=($(__jcli_job_params "${job}"))
+        _values -s '=' 'build' "${params[@]}"
     else
         local opts=(
             "-c:Check for SCM changes before starting the build, and if there's no change, exit without doing a build (default: false)"
@@ -102,13 +108,22 @@ __jcli_list_jobs() {
 }
 
 __jcli_jobs() {
-    local dir subjobs
+    local dir match subjobs
 
-    [[ ${PREFIX} = */* ]] && dir=${PREFIX%/*}
+    if which fzf > /dev/null; then
+        match=$(cd "${JCLI_DATA}/cache/" && find . -type d | grep -v '^\.$' | sed 's|^./||' | fzf --cycle -1 -0 -q "${PREFIX}")
+        if [[ $? = 130 || -n "${match}" ]]; then
+            _values -s '/' '' "${match}"
+            return 0
+        fi
+    fi
+
+    [[ ${PREFIX} = */* ]] && { dir=${PREFIX%/*}; base=${PREFIX##*/}; }
 
     if [[ -d "${JCLI_DATA}/cache/${dir}" ]]; then
-        subjobs=("${(f)$(ls -1 "${JCLI_DATA}/cache/${dir}" 2>/dev/null)}")
+            subjobs=("${(f)$(ls -1 "${JCLI_DATA}/cache/${dir}/${base}*" 2>/dev/null)}")
     fi
+
     if [[ -z ${subjobs[1]} ]]; then
         subjobs=("${(f)$(jcli list-jobs ${dir} 2>/dev/null)}")
         if [[ ${#subjobs[@]} -gt 0 && -n ${subjobs[1]} ]]; then
@@ -118,6 +133,21 @@ __jcli_jobs() {
 
     local paths=("${dir:+${dir}/}${^subjobs[@]}/")
     _multi_parts -q / paths
+}
+
+__jcli_job_params() {
+    local job="/${${${1//\\}//\/\//\/}%/}"
+    local params="${JCLI_DATA}/cache/${job}/.params"
+    if [[ ! -f "${params}" ]]; then
+        (
+            source "${JCLI_CONFIG}" || return 1
+            local url="${JENKINS_URL}/${job//\///job/}/api/json"
+            curl -s -u "${JENKINS_USERNAME}:${JENKINS_PASSWORD}" "${url// /%20}" \
+                | jq -r '.property[]? | .parameterDefinitions[]? | .name' \
+                > "${params}"
+        )
+    fi
+    echo "$(<"${params}")"
 }
 
 __jcli_subcmd_args() {
@@ -143,12 +173,17 @@ _jcli() {
 }
 
 compdef _jcli jcli
+
+set +x
 END_OF_ZSH_COMPLETION
 
 [[ $2 == "bash" ]] && cat << "END_OF_BASH_COMPLETION"
 #!/usr/bin/env bash
 
+shopt -s patsub_replacement
+
 : ${JCLI_DATA:=${HOME}/.jenkins-cli}
+: ${JCLI_CONFIG:=${JCLI_DATA}/config${JCLI_PROFILE:+-${JCLI_PROFILE}}}
 
 __jcli_subcmds() {
     local subcmds=(build console help list-jobs version who-am-i)
@@ -158,6 +193,10 @@ __jcli_subcmds() {
 __jcli_build() {
     if [[ ${COMP_CWORD} -eq 2 ]]; then
         __jcli_jobs "$@"
+    elif [[ ${COMP_WORDS[-2]} = '-p' ]]; then
+        local params job=${COMP_WORDS[2]}
+        params=($(__jcli_job_params "${job}"))
+        COMPREPLY=($(compgen -W "${params[*]/*/&=}" "$1"))
     else
         COMPREPLY=($(compgen -W "-c -f -p -s -v -w" "$1"))
     fi
@@ -178,11 +217,20 @@ __jcli_list_jobs() {
 __jcli_jobs() {
     local dir subjobs prefix="${1}"
 
-    [[ ${prefix} = */* ]] && dir=${prefix%/*}
+    if which fzf > /dev/null; then
+        match=$(cd "${JCLI_DATA}/cache/" && find . -type d | grep -v '^\.$' | sed 's|^./||' | fzf --cycle -1 -0 -q "${prefix}")
+        if [[ $? = 130 || -n "${match}" ]]; then
+            COMPREPLY=("${match/ /\\ }")
+            return 0
+        fi
+    fi
+
+    [[ ${prefix} = */* ]] && { dir=${prefix%/*}; base="${prefix##*/}"; }
 
     if [[ -d "${JCLI_DATA}/cache/${dir}" ]]; then
         readarray -t subjobs < <(ls -1 "${JCLI_DATA}/cache/${dir}" 2>/dev/null)
     fi
+
     if [[ -z ${subjobs[0]} ]]; then
         readarray -t subjobs < <(jcli list-jobs ${dir:+"${dir}"} 2>/dev/null)
         if [[ ${#subjobs[@]} -gt 0 && -n ${subjobs[0]} ]]; then
@@ -190,7 +238,7 @@ __jcli_jobs() {
             (cd "${JCLI_DATA}/cache/${dir}"; mkdir "${subjobs[@]}")
         fi
     fi
-    
+
     local -a paths
     for subjob in "${subjobs[@]}"; do
         paths+=("${dir:+${dir}/}${subjob}/")
@@ -202,8 +250,23 @@ __jcli_jobs() {
     readarray -t COMPREPLY < <(printf '%q\n' "${candidates[@]//\/\//\/}")
 }
 
+__jcli_job_params() {
+    local job="/$(sed -e 's|\\||g' -e 's|//|/|g' -e 's|/*$||' <<< "${1}")"
+    local params="${JCLI_DATA}/cache/${job}/.params"
+    if [[ ! -f "${params}" ]]; then
+        (
+            source "${JCLI_CONFIG}" || return 1
+            local url="${JENKINS_URL}/${job//\///job/}/api/json"
+            curl -s -u "${JENKINS_USERNAME}:${JENKINS_PASSWORD}" "${url// /%20}" \
+                | jq -r '.property[]? | .parameterDefinitions[]? | .name' \
+                > "${params}"
+        )
+    fi
+    echo "$(<"${params}")"
+}
+
 __jcli_subcmd_args() {
-    case "$2" in
+    case "${COMP_WORDS[1]}" in
     build)
         __jcli_build "$@"
         ;;
