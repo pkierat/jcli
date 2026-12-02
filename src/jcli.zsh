@@ -2,6 +2,7 @@
 
 : ${JCLI_DATA:=${HOME}/.jenkins-cli}
 : ${JCLI_CONFIG:=${JCLI_DATA}/config${JCLI_PROFILE:+-${JCLI_PROFILE}}}
+: ${JCLI_AUTH:=${JCLI_DATA}/auth${JCLI_PROFILE:+-${JCLI_PROFILE}}}
 
 __jcli_subcmds() {
     local subcmds=(
@@ -86,7 +87,7 @@ __jcli_job_params() {
         (
             source "${JCLI_CONFIG}" || return 1
             local url="${JENKINS_URL}/${job//\///job/}/api/json"
-            curl -s -u "${JENKINS_USERNAME}:${JENKINS_PASSWORD}" "${url// /%20}" \
+            curl -s -K <(printf 'user = "%s"\n' "$(<"${JCLI_AUTH}")") "${url// /%20}" \
                 | jq -r '.property[]? | .parameterDefinitions[]? | .name' \
                 > "${params}"
         )

@@ -3,47 +3,57 @@
 : ${JCLI_DATA:=${HOME}/.jenkins-cli}
 : ${JENKINS_JAR:=${JCLI_DATA}/jenkins-cli.jar}
 : ${JCLI_CONFIG:=${JCLI_DATA}/config${JCLI_PROFILE:+-${JCLI_PROFILE}}}
+: ${JCLI_AUTH:=${JCLI_DATA}/auth${JCLI_PROFILE:+-${JCLI_PROFILE}}}
 
 prompt() {
     local input
     while [[ -z "${input}" ]]; do
-        read -p "$1: " input
+        read -r ${2:+-s} -p "$1: " input
+        [[ -n "$2" ]] && echo >&2
     done
-    echo ${input}
+    echo "${input}"
 }
 
 error() { echo "ERROR: $*" >&2; exit 1; }
 
 is_configured() {
-    [[ -f ${JCLI_CONFIG} && $(grep -c JENKINS ${JCLI_CONFIG}) -eq 3 ]]
+    [[ -f ${JCLI_CONFIG} && -f ${JCLI_AUTH} ]] && grep -q '^JENKINS_URL=' "${JCLI_CONFIG}"
 }
 
 init() {
     [[ -d ${JCLI_DATA} ]] || mkdir "${JCLI_DATA}"
     is_configured || {
-        cat > ${JCLI_CONFIG} <<-JCLI_CONFIG
-		JENKINS_URL="$(prompt "Jenkins URL (e.g. https://jenkins.example.com)")"
-		JENKINS_USERNAME="$(prompt "Jenkins username")"
-		JENKINS_PASSWORD="$(prompt "Jenkins token")"
-		JCLI_CONFIG
-        [[ $? -eq 0 ]] && chmod 600 ${JCLI_CONFIG} || error "Initialization failed."
+        local url username token
+        url="$(prompt "Jenkins URL (e.g. https://jenkins.example.com)")"
+        username="$(prompt "Jenkins username")"
+        token="$(prompt "Jenkins token" silent)"
+        (
+            umask 077
+            printf 'JENKINS_URL="%s"\n' "${url}" > "${JCLI_CONFIG}" &&
+            printf '%s:%s\n' "${username}" "${token}" > "${JCLI_AUTH}"
+        ) || error "Initialization failed."
     }
 
     source "${JCLI_CONFIG}" || error "Configuration not readable."
 
-    [[ $? -eq 0 && -f ${JCLI_DATA}/jenkins-cli.jar ]] || {
+    [[ -f ${JENKINS_JAR} ]] || {
         echo "Downloading jenkins-cli.jar..." >&2
-        curl "${JENKINS_URL}/jnlpJars/jenkins-cli.jar" > "${JCLI_DATA}"/jenkins-cli.jar
+        curl -fsSL -o "${JENKINS_JAR}" "${JENKINS_URL}/jnlpJars/jenkins-cli.jar" \
+            || error "Failed to download jenkins-cli.jar."
         echo "Done." >&2
     }
 }
 
 if [[ $1 != "completion" ]]; then
+    : ${JAVA_HOME:=$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")}
+    "${JAVA_HOME}/bin/java" -version >/dev/null 2>&1 \
+        || error "Failed to run ${JAVA_HOME}/bin/java."
+
     init
-    exec java \
+    exec "${JAVA_HOME}/bin/java" \
         -jar "${JENKINS_JAR}" \
         -s "${JENKINS_URL}" \
-        -auth "${JENKINS_USERNAME}:${JENKINS_PASSWORD}" "$@"
+        -auth "@${JCLI_AUTH}" "$@"
 fi
 
 if [[ $2 != "zsh" && $2 != "bash" ]]; then
